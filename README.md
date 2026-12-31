@@ -312,6 +312,8 @@ Uses SeleniumBase UC mode (undetected Chrome) for Cloudflare bypass. Requires Go
 
 **Note:** `cf_clearance` is bound to your IP address. If your IP changes, the session expires regardless of profile state. For unattended use, run on a machine with a stable egress IP.
 
+**Two-step verification:** run the first sync in a terminal and enter the code Garmin sends when asked. If another program runs the sync, set `GARMIN_MFA_STDIN=1` and have it write the code and a newline to stdin after `MFA required!` (and again after `MFA code rejected`).
+
 <details>
 <summary>Where data is stored</summary>
 

@@ -206,6 +206,7 @@ class GarminClient:
         self._xvfb_display = None
         self._xvfb_prev_display = None
         self._save_raw_enabled = False
+        self.mfa_required = False  # login() stopped because nobody could enter a code
 
     # ── Display management ───────────────────────────────────────
 
@@ -542,8 +543,16 @@ class GarminClient:
         # Poll until we leave SSO
         max_polls = timeout_ms // 1000
         mfa_prompted = False
-        mfa_code_thread = None
+        mfa_code_submitted = False
         mfa_code_result = [None]
+        # GARMIN_MFA_STDIN=1: a program running this one sends the code on stdin
+        can_read_code = sys.stdin.isatty() or _os.environ.get("GARMIN_MFA_STDIN") == "1"
+
+        def _read_mfa():
+            try:
+                mfa_code_result[0] = input("  Enter MFA code: ").strip()
+            except (EOFError, OSError):
+                pass
 
         for poll in range(max_polls):
             time.sleep(1)
@@ -608,20 +617,17 @@ class GarminClient:
                 except Exception:
                     pass
 
-                if sys.stdin.isatty():
-                    import threading
-
-                    def _read_mfa():
-                        try:
-                            mfa_code_result[0] = input("  Enter MFA code: ").strip()
-                        except (EOFError, OSError):
-                            pass
-
+                if can_read_code:
                     print()
                     print("  MFA required!")
                     print("  Enter code here OR in the browser window:")
-                    mfa_code_thread = threading.Thread(target=_read_mfa, daemon=True)
-                    mfa_code_thread.start()
+                    threading.Thread(target=_read_mfa, daemon=True).start()
+                elif self.headless:
+                    self.mfa_required = True
+                    print()
+                    print("  MFA required, but there is no terminal or browser window to enter the code in.")
+                    print("  Run a sync in a terminal once to enter it.")
+                    return False
                 else:
                     print()
                     print("  MFA required — enter code in the browser window...")
@@ -629,7 +635,8 @@ class GarminClient:
             if mfa_prompted and poll % 15 == 0 and poll > 0:
                 print("  Still waiting for MFA code...")
 
-            if mfa_prompted and poll > 0 and poll % 30 == 0:
+            # Leaving the code page discards the code Garmin sent, so stay on it
+            if mfa_prompted and not is_mfa_page and poll > 0 and poll % 30 == 0:
                 log.debug("Stuck on SSO after MFA — trying to navigate to app...")
                 try:
                     self._driver.get(CONNECT_URL)
@@ -641,11 +648,17 @@ class GarminClient:
                 except Exception as e:
                     log.debug("Nav attempt error: %s", e)
 
+            if mfa_code_submitted and self._mfa_code_rejected():
+                mfa_code_submitted = False
+                print("  MFA code rejected, try again:")
+                threading.Thread(target=_read_mfa, daemon=True).start()
+
             if mfa_code_result[0] is not None:
                 code = mfa_code_result[0]
                 mfa_code_result[0] = None
                 log.info("MFA code from console (%d chars), submitting...", len(code))
                 self._submit_mfa_code(code)
+                mfa_code_submitted = True
 
         # Wait for app to load
         time.sleep(3)
@@ -697,6 +710,24 @@ class GarminClient:
                 continue
 
         log.warning("Could not find MFA input field to fill")
+
+    def _mfa_code_rejected(self) -> bool:
+        """True once Garmin has answered a submitted code with an error.
+
+        The submit button is disabled while Garmin checks a code, and the error
+        for an earlier code stays on the page meanwhile.
+        """
+        try:
+            return bool(
+                self._driver.execute_script("""
+                    var submit = document.querySelector('button[type="submit"]');
+                    if (!location.pathname.toLowerCase().includes('mfa') || !submit || submit.disabled) return false;
+                    return Array.from(document.querySelectorAll('[role="alert"], [aria-live], [class*="rror"]'))
+                        .some(function(e) { return e.offsetHeight > 0 && e.innerText.trim() !== ''; });
+                """)
+            )
+        except Exception:
+            return False
 
     def _is_on_login_page(self) -> bool:
         try:
