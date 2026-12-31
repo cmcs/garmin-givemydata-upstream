@@ -1,5 +1,6 @@
 """Tests for the pure CDP driver used on Apple Silicon."""
 
+import logging
 import unittest
 from unittest.mock import MagicMock
 
@@ -32,6 +33,16 @@ class TestCdpDriver(unittest.TestCase):
 
         with self.assertRaises(WebDriverException):
             _driver(boom).execute_script("return 1")
+
+    def test_typed_keys_stay_out_of_the_debug_log(self):
+        """main() logs at DEBUG to debug.log, and both of these log each
+        Input.dispatchKeyEvent at DEBUG, which spells out the password."""
+        root = logging.getLogger()
+        level = root.level
+        self.addCleanup(root.setLevel, level)
+        root.setLevel(logging.DEBUG)
+        for name in ("websockets.client", "uc.connection"):
+            self.assertFalse(logging.getLogger(name).isEnabledFor(logging.DEBUG), name)
 
 
 if __name__ == "__main__":
