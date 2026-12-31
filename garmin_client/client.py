@@ -42,6 +42,9 @@ from .endpoints import (
 )
 
 log = logging.getLogger(__name__)
+# At DEBUG these log every key typed over CDP, so the Garmin password too
+for _name in ("websockets", "uc.connection"):
+    logging.getLogger(_name).setLevel(logging.INFO)
 
 DEFAULT_PROFILE_DIR = Path.home() / ".garmin-client" / "browser_profile"
 
