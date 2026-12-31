@@ -715,16 +715,18 @@ class GarminClient:
         log.warning("Could not find MFA input field to fill")
 
     def _mfa_code_rejected(self) -> bool:
-        """True once Garmin has answered a submitted code with an error.
+        """True once Garmin has answered a submitted code with an error, or if the
+        code couldn't be submitted: the button stays disabled for a short one.
 
-        The submit button is disabled while Garmin checks a code, and the error
-        for an earlier code stays on the page meanwhile.
+        While Garmin checks a code the button is disabled and has no text, and the
+        error for an earlier code stays on the page.
         """
         try:
             return bool(
                 self._driver.execute_script("""
                     var submit = document.querySelector('button[type="submit"]');
-                    if (!location.pathname.toLowerCase().includes('mfa') || !submit || submit.disabled) return false;
+                    if (!location.pathname.toLowerCase().includes('mfa') || !submit) return false;
+                    if (submit.disabled) return submit.innerText.trim() !== '';
                     return Array.from(document.querySelectorAll('[role="alert"], [aria-live], [class*="rror"]'))
                         .some(function(e) { return e.offsetHeight > 0 && e.innerText.trim() !== ''; });
                 """)
